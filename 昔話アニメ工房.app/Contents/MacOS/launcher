@@ -1,0 +1,72 @@
+#!/bin/zsh
+# 昔話アニメ工房 起動用ファイル（by Urushihara）
+APP_NAME="昔話アニメ工房"
+DIR="$(cd "$(dirname "$0")" && pwd)"
+LOG_DIR="$HOME/Documents/$APP_NAME/logs"
+mkdir -p "$LOG_DIR"
+INSTALL_LOG="$LOG_DIR/install.log"
+RUN_LOG="$LOG_DIR/launcher.log"
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+
+alert() {
+    osascript -e "display alert \"$APP_NAME\" message \"$1\" as critical buttons {\"OK\"}" >/dev/null 2>&1
+}
+
+# tkinter が使える Python を探す
+PYTHON=""
+for PY in \
+    /opt/homebrew/bin/python3.13 \
+    /opt/homebrew/bin/python3.12 \
+    /opt/homebrew/bin/python3.11 \
+    /opt/homebrew/bin/python3 \
+    /usr/local/bin/python3.13 \
+    /usr/local/bin/python3.12 \
+    /usr/local/bin/python3.11 \
+    /usr/local/bin/python3 \
+    /usr/bin/python3; do
+    if [ -x "$PY" ] && "$PY" -c "import tkinter" >/dev/null 2>&1; then
+        PYTHON="$PY"; break
+    fi
+done
+
+if [ -z "$PYTHON" ]; then
+    alert "画面を表示する部品（tkinter）が入った Python が見つかりません。ターミナルで brew install python-tk を実行してから、もう一度開いてください。"
+    exit 1
+fi
+
+# 足りない部品を自動で入れる（import名:pip名）
+NEEDED=(
+    "customtkinter:customtkinter"
+    "PIL:pillow"
+    "pyperclip:pyperclip"
+    "moviepy:moviepy"
+    "numpy:numpy"
+    "pynput:pynput"
+)
+MISSING=()
+for pair in "${NEEDED[@]}"; do
+    mod="${pair%%:*}"; pkg="${pair##*:}"
+    "$PYTHON" -c "import $mod" >/dev/null 2>&1 || MISSING+=("$pkg")
+done
+
+if [ ${#MISSING[@]} -gt 0 ]; then
+    osascript -e "display notification \"足りない部品を入れています（初回は数分かかります）\" with title \"$APP_NAME\"" >/dev/null 2>&1
+    echo "==== $(date) 入れる部品: ${MISSING[*]}" >> "$INSTALL_LOG"
+    "$PYTHON" -m pip install "${MISSING[@]}" --break-system-packages -q >> "$INSTALL_LOG" 2>&1
+    for pair in "${NEEDED[@]}"; do
+        mod="${pair%%:*}"
+        if ! "$PYTHON" -c "import $mod" >/dev/null 2>&1; then
+            alert "部品（${pair##*:}）を入れられませんでした。インターネットの接続を確認して、もう一度開いてください。記録：$INSTALL_LOG"
+            exit 1
+        fi
+    done
+fi
+
+# 人物の切り抜き用（重いので、無くてもアプリは起動する。裏で入れておく）
+if ! "$PYTHON" -c "import rembg, onnxruntime" >/dev/null 2>&1; then
+    ( echo "==== $(date) 切り抜き用の部品（rembg, onnxruntime）" >> "$INSTALL_LOG"
+      "$PYTHON" -m pip install rembg onnxruntime --break-system-packages -q >> "$INSTALL_LOG" 2>&1 ) &
+fi
+
+echo "==== $(date) 起動 ($PYTHON)" >> "$RUN_LOG"
+exec -a "$APP_NAME" "$PYTHON" "$DIR/../Resources/app.py" >> "$RUN_LOG" 2>&1
